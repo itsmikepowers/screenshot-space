@@ -10,6 +10,9 @@ let package = Package(
             path: "Sources",
             swiftSettings: [
                 .swiftLanguageMode(.v5)
+            ],
+            linkerSettings: [
+                .linkedLibrary("sqlite3")
             ]
         ),
         .executableTarget(
@@ -19,6 +22,11 @@ let package = Package(
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
+        ),
+        .testTarget(
+            name: "ScreenshotSpaceTests",
+            dependencies: ["ScreenshotSpace"],
+            path: "Tests/ScreenshotSpaceTests"
         )
     ]
 )

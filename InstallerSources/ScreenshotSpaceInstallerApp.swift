@@ -91,7 +91,7 @@ struct InstallerWizardView: View {
                 .padding(.horizontal, 40)
             
             VStack(alignment: .leading, spacing: 8) {
-                featureRow(icon: "camera.viewfinder", text: "Tap Option for instant screenshots")
+                featureRow(icon: "camera.viewfinder", text: "Control–Option–3 for instant screenshots")
                 featureRow(icon: "rectangle.dashed", text: "Hold Option to select a region")
                 featureRow(icon: "text.viewfinder", text: "Search screenshots with OCR")
             }

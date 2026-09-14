@@ -5,6 +5,7 @@ import os.log
 struct HotkeyConfig {
     var isEnabled: Bool
     var modifiers: CGEventFlags
+    var keyCode: CGKeyCode?
     var isTapAndHold: Bool
     var holdThreshold: TimeInterval
     var action: (() -> Void)?
@@ -35,9 +36,9 @@ class EventMonitor {
 
     // MARK: - Configuration
     
-    var fullScreenConfig = HotkeyConfig(isEnabled: true, modifiers: [.maskAlternate], isTapAndHold: false, holdThreshold: 0.35, action: nil)
-    var dragConfig = HotkeyConfig(isEnabled: true, modifiers: [.maskAlternate], isTapAndHold: true, holdThreshold: 0.35, action: nil)
-    var regionConfig = HotkeyConfig(isEnabled: false, modifiers: [.maskSecondaryFn], isTapAndHold: false, holdThreshold: 0.35, action: nil)
+    var fullScreenConfig = HotkeyConfig(isEnabled: true, modifiers: [.maskControl, .maskAlternate], keyCode: 0x14, isTapAndHold: false, holdThreshold: 0.35, action: nil)
+    var dragConfig = HotkeyConfig(isEnabled: true, modifiers: [.maskControl, .maskAlternate], keyCode: 0x15, isTapAndHold: false, holdThreshold: 0.35, action: nil)
+    var regionConfig = HotkeyConfig(isEnabled: false, modifiers: [.maskControl, .maskAlternate], keyCode: 0x0F, isTapAndHold: false, holdThreshold: 0.35, action: nil)
     
     var onTapDisabled: (() -> Void)?
     
@@ -110,6 +111,7 @@ class EventMonitor {
         }
         
         let eventMask = CGEventMask(1 << CGEventType.flagsChanged.rawValue)
+            | CGEventMask(1 << CGEventType.keyDown.rawValue)
 
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -275,6 +277,11 @@ class EventMonitor {
             return
         }
 
+        if type == .keyDown {
+            handleKeyDown(event)
+            return
+        }
+
         guard type == .flagsChanged else { return }
 
         let flags = event.flags
@@ -301,26 +308,26 @@ class EventMonitor {
         // Also track if there's a tap mode with the same modifiers (for quick-release fallback)
         var tapFallbackAction: (() -> Void)? = nil
         
-        if dragConfig.isEnabled && dragConfig.isTapAndHold && modifiersMatch(currentModifiers, dragConfig) {
+        if dragConfig.keyCode == nil && dragConfig.isEnabled && dragConfig.isTapAndHold && modifiersMatch(currentModifiers, dragConfig) {
             matchedMode = .drag
             matchedConfig = dragConfig
             // Check if fullScreen has same modifiers and is a tap mode - use as fallback
             if fullScreenConfig.isEnabled && !fullScreenConfig.isTapAndHold && modifiersMatch(currentModifiers, fullScreenConfig) {
                 tapFallbackAction = fullScreenConfig.action
             }
-        } else if fullScreenConfig.isEnabled && fullScreenConfig.isTapAndHold && modifiersMatch(currentModifiers, fullScreenConfig) {
+        } else if fullScreenConfig.keyCode == nil && fullScreenConfig.isEnabled && fullScreenConfig.isTapAndHold && modifiersMatch(currentModifiers, fullScreenConfig) {
             matchedMode = .fullScreen
             matchedConfig = fullScreenConfig
-        } else if regionConfig.isEnabled && regionConfig.isTapAndHold && modifiersMatch(currentModifiers, regionConfig) {
+        } else if regionConfig.keyCode == nil && regionConfig.isEnabled && regionConfig.isTapAndHold && modifiersMatch(currentModifiers, regionConfig) {
             matchedMode = .region
             matchedConfig = regionConfig
-        } else if fullScreenConfig.isEnabled && !fullScreenConfig.isTapAndHold && modifiersMatch(currentModifiers, fullScreenConfig) {
+        } else if fullScreenConfig.keyCode == nil && fullScreenConfig.isEnabled && !fullScreenConfig.isTapAndHold && modifiersMatch(currentModifiers, fullScreenConfig) {
             matchedMode = .fullScreen
             matchedConfig = fullScreenConfig
-        } else if dragConfig.isEnabled && !dragConfig.isTapAndHold && modifiersMatch(currentModifiers, dragConfig) {
+        } else if dragConfig.keyCode == nil && dragConfig.isEnabled && !dragConfig.isTapAndHold && modifiersMatch(currentModifiers, dragConfig) {
             matchedMode = .drag
             matchedConfig = dragConfig
-        } else if regionConfig.isEnabled && !regionConfig.isTapAndHold && modifiersMatch(currentModifiers, regionConfig) {
+        } else if regionConfig.keyCode == nil && regionConfig.isEnabled && !regionConfig.isTapAndHold && modifiersMatch(currentModifiers, regionConfig) {
             matchedMode = .region
             matchedConfig = regionConfig
         } else {
@@ -426,6 +433,17 @@ class EventMonitor {
                 }
             }
         }
+    }
+
+    private func handleKeyDown(_ event: CGEvent) {
+        guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return }
+        let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+        let flags = event.flags.intersection(Self.relevantModifierMask)
+        let configs = [fullScreenConfig, dragConfig, regionConfig]
+        guard let config = configs.first(where: {
+            $0.isEnabled && $0.keyCode == keyCode && modifiersMatch(flags, $0)
+        }) else { return }
+        DispatchQueue.main.async { config.action?() }
     }
 }
 

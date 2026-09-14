@@ -9,10 +9,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Properties
 
-    private var statusItem: NSStatusItem!
+    private var statusItem: NSStatusItem?
     let appState = AppState()
     private var eventMonitor: EventMonitor?
     private var mainWindow: NSWindow?
+    private weak var titlebarLabel: NSTextField?
     private var cancellables = Set<AnyCancellable>()
     private var retryMonitoringWorkItem: DispatchWorkItem?
     private var monitoringRetryCount = 0
@@ -79,6 +80,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return false
     }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+        true
+    }
     
     // MARK: - System Event Handlers
     
@@ -91,9 +96,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     @objc private func handleScreensChanged() {
         Self.logger.debug("Screen parameters changed")
-        if let rect = appState.lastCapturedRegion, !ScreenshotManager.isRegionOnScreen(rect) {
-            appState.lastCapturedRegion = nil
-            Self.logger.info("Cleared stale capture region after screen change")
+        if appState.savedCaptureRegion != nil && appState.lastCapturedRegion == nil {
+            Self.logger.info("Saved capture display is temporarily unavailable; preserving region")
         }
     }
 
@@ -110,7 +114,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             defer: false
         )
         window.title = "Screenshot Space"
-        window.titlebarAppearsTransparent = false
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
         window.toolbarStyle = .unified
         
         // Create an empty toolbar to prevent the sidebar toggle from appearing
@@ -124,11 +130,35 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         
         window.contentView = NSHostingView(rootView: view)
         window.center()
+        window.isRestorable = false
         window.isReleasedWhenClosed = false
         window.setFrameAutosaveName("MainWindow")
+        installSplitTitle(in: window)
         window.makeKeyAndOrderFront(nil)
 
         mainWindow = window
+    }
+
+    /// Keep the native traffic-light controls over the sidebar while placing
+    /// the window title over the beginning of the detail pane.
+    private func installSplitTitle(in window: NSWindow) {
+        guard let titlebarView = window.standardWindowButton(.closeButton)?.superview,
+              let closeButton = window.standardWindowButton(.closeButton) else { return }
+
+        let label = NSTextField(labelWithString: "Screenshot Space")
+        label.font = .systemFont(ofSize: 13, weight: .semibold)
+        label.textColor = .labelColor
+        label.lineBreakMode = .byTruncatingTail
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        titlebarView.addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: titlebarView.leadingAnchor, constant: 180),
+            label.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: titlebarView.trailingAnchor, constant: -16)
+        ])
+        titlebarLabel = label
     }
 
     private func setupGlobalQuitShortcut() {
@@ -154,9 +184,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let recentScreenshotTag = 999
 
     private func setupStatusItem() {
+        guard statusItem == nil else { return }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
-        if let button = statusItem.button {
+        if let button = statusItem?.button {
             button.image = NSImage(
                 systemSymbolName: "camera.viewfinder",
                 accessibilityDescription: "Screenshot Space"
@@ -195,7 +226,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         quitItem.target = self
         menu.addItem(quitItem)
 
-        statusItem.menu = menu
+        statusItem?.menu = menu
     }
 
     // MARK: - Recent Screenshots in Menu
@@ -462,6 +493,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.fullScreenConfig = HotkeyConfig(
             isEnabled: appState.fullScreenMode.isEnabled,
             modifiers: CGEventFlags(rawValue: appState.fullScreenMode.modifiers),
+            keyCode: appState.fullScreenMode.keyCode,
             isTapAndHold: appState.fullScreenMode.triggerType == .tapAndHold,
             holdThreshold: appState.fullScreenMode.holdThreshold,
             action: monitor.fullScreenConfig.action
@@ -470,6 +502,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.dragConfig = HotkeyConfig(
             isEnabled: appState.dragMode.isEnabled,
             modifiers: CGEventFlags(rawValue: appState.dragMode.modifiers),
+            keyCode: appState.dragMode.keyCode,
             isTapAndHold: appState.dragMode.triggerType == .tapAndHold,
             holdThreshold: appState.dragMode.holdThreshold,
             action: monitor.dragConfig.action
@@ -478,6 +511,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.regionConfig = HotkeyConfig(
             isEnabled: appState.regionMode.isEnabled,
             modifiers: CGEventFlags(rawValue: appState.regionMode.modifiers),
+            keyCode: appState.regionMode.keyCode,
             isTapAndHold: appState.regionMode.triggerType == .tapAndHold,
             holdThreshold: appState.regionMode.holdThreshold,
             action: monitor.regionConfig.action
@@ -499,6 +533,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.fullScreenConfig = HotkeyConfig(
             isEnabled: appState.fullScreenMode.isEnabled,
             modifiers: CGEventFlags(rawValue: appState.fullScreenMode.modifiers),
+            keyCode: appState.fullScreenMode.keyCode,
             isTapAndHold: appState.fullScreenMode.triggerType == .tapAndHold,
             holdThreshold: appState.fullScreenMode.holdThreshold,
             action: { [weak self] in
@@ -511,6 +546,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.dragConfig = HotkeyConfig(
             isEnabled: appState.dragMode.isEnabled,
             modifiers: CGEventFlags(rawValue: appState.dragMode.modifiers),
+            keyCode: appState.dragMode.keyCode,
             isTapAndHold: appState.dragMode.triggerType == .tapAndHold,
             holdThreshold: appState.dragMode.holdThreshold,
             action: { [weak self] in
@@ -523,6 +559,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.regionConfig = HotkeyConfig(
             isEnabled: appState.regionMode.isEnabled,
             modifiers: CGEventFlags(rawValue: appState.regionMode.modifiers),
+            keyCode: appState.regionMode.keyCode,
             isTapAndHold: appState.regionMode.triggerType == .tapAndHold,
             holdThreshold: appState.regionMode.holdThreshold,
             action: { [weak self] in
@@ -531,7 +568,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     return
                 }
                 guard ScreenshotManager.isRegionOnScreen(rect) else {
-                    self.appState.lastCapturedRegion = nil
                     NSSound.beep()
                     return
                 }

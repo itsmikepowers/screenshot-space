@@ -34,13 +34,18 @@ struct MainWindowView: View {
                 .listStyle(.sidebar)
             }
             .frame(width: 160)
-            .background(VisualEffectView(material: .sidebar, blendingMode: .behindWindow))
+            .background {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .ignoresSafeArea(.container, edges: .top)
+            }
             
             // Main content
             detailView
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 800, minHeight: 500)
+        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .sheet(isPresented: $showOnboarding) {
             OnboardingView()
                 .environmentObject(appState)
@@ -78,25 +83,5 @@ struct MainWindowView: View {
 
     private func updateOnboardingPresentation() {
         showOnboarding = appState.shouldShowSetupGuidance
-    }
-}
-
-// MARK: - Visual Effect View for sidebar background
-
-struct VisualEffectView: NSViewRepresentable {
-    let material: NSVisualEffectView.Material
-    let blendingMode: NSVisualEffectView.BlendingMode
-    
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = blendingMode
-        view.state = .active
-        return view
-    }
-    
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
     }
 }

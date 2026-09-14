@@ -16,7 +16,7 @@ struct ShortcutsView: View {
             // Drag Screenshot
             ScreenshotModeSection(
                 title: "Drag Screenshot",
-                description: "Hold the hotkey and drag to select an area to capture.",
+                description: "Press the hotkey, then drag to select an area to capture.",
                 config: $appState.dragMode,
                 showFnKey: true
             )
@@ -50,9 +50,11 @@ struct ShortcutsView: View {
                     }
                     
                     // Hotkey configuration
-                    HotkeyPicker(modifiers: $appState.regionMode.modifiers, showFnKey: true)
+                    HotkeyPicker(modifiers: $appState.regionMode.modifiers, keyCode: $appState.regionMode.keyCode, showFnKey: true)
                     
-                    TriggerTypePicker(config: $appState.regionMode)
+                    if appState.regionMode.keyCode == nil {
+                        TriggerTypePicker(config: $appState.regionMode)
+                    }
                 }
             } header: {
                 VStack(alignment: .leading, spacing: 4) {
@@ -149,8 +151,10 @@ struct ScreenshotModeSection: View {
             Toggle("Enabled", isOn: $config.isEnabled)
             
             if config.isEnabled {
-                HotkeyPicker(modifiers: $config.modifiers, showFnKey: showFnKey)
-                TriggerTypePicker(config: $config)
+                HotkeyPicker(modifiers: $config.modifiers, keyCode: $config.keyCode, showFnKey: showFnKey)
+                if config.keyCode == nil {
+                    TriggerTypePicker(config: $config)
+                }
             }
         } header: {
             VStack(alignment: .leading, spacing: 4) {
@@ -167,6 +171,7 @@ struct ScreenshotModeSection: View {
 
 struct HotkeyPicker: View {
     @Binding var modifiers: UInt64
+    @Binding var keyCode: UInt16?
     let showFnKey: Bool
     
     var body: some View {
@@ -182,6 +187,15 @@ struct HotkeyPicker: View {
                 modifierToggle("⇧ Shift", flag: .maskShift)
                 modifierToggle("⌥ Option", flag: .maskAlternate)
                 modifierToggle("⌘ Command", flag: .maskCommand)
+
+                Picker("Key", selection: $keyCode) {
+                    Text("None").tag(Optional<UInt16>.none)
+                    Text("3").tag(Optional<UInt16>(0x14))
+                    Text("4").tag(Optional<UInt16>(0x15))
+                    Text("R").tag(Optional<UInt16>(0x0F))
+                    Text("S").tag(Optional<UInt16>(0x01))
+                }
+                .frame(width: 82)
             }
         }
     }
@@ -194,6 +208,7 @@ struct HotkeyPicker: View {
         if flags.contains(.maskShift) { parts.append("⇧ Shift") }
         if flags.contains(.maskAlternate) { parts.append("⌥ Option") }
         if flags.contains(.maskCommand) { parts.append("⌘ Command") }
+        if let keyCode { parts.append(ScreenshotModeConfig.label(for: keyCode)) }
         return parts.isEmpty ? "None" : parts.joined(separator: " + ")
     }
     

@@ -2,6 +2,61 @@ import Foundation
 import AppKit
 import os.log
 
+/// A region anchored to a specific display. Normalized coordinates survive
+/// changes in resolution, scaling, display order, and the primary display.
+struct SavedCaptureRegion: Codable, Equatable {
+    let displayID: UInt32
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+
+    init?(globalRect: CGRect) {
+        guard globalRect.width >= 2, globalRect.height >= 2 else { return nil }
+        let displays = NSScreen.screens.compactMap { screen -> (UInt32, CGRect)? in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                return nil
+            }
+            let id = number.uint32Value
+            return (id, CGDisplayBounds(id))
+        }
+        guard let target = displays.max(by: {
+            $0.1.intersection(globalRect).area < $1.1.intersection(globalRect).area
+        }) else { return nil }
+        let overlap = globalRect.intersection(target.1)
+        guard !overlap.isNull, overlap.width >= 2, overlap.height >= 2 else { return nil }
+        displayID = target.0
+        x = (globalRect.minX - target.1.minX) / target.1.width
+        y = (globalRect.minY - target.1.minY) / target.1.height
+        width = globalRect.width / target.1.width
+        height = globalRect.height / target.1.height
+    }
+
+    func resolvedRect() -> CGRect? {
+        guard CGDisplayIsOnline(displayID) != 0 else { return nil }
+        let bounds = CGDisplayBounds(displayID)
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let rect = CGRect(
+            x: bounds.minX + x * bounds.width,
+            y: bounds.minY + y * bounds.height,
+            width: width * bounds.width,
+            height: height * bounds.height
+        )
+        guard rect.width >= 2, rect.height >= 2 else { return nil }
+        let intersectsAnOnlineDisplay = NSScreen.screens.contains { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                return false
+            }
+            return CGDisplayBounds(number.uint32Value).intersection(rect).area >= 4
+        }
+        return intersectsAnOnlineDisplay ? rect : nil
+    }
+}
+
+private extension CGRect {
+    var area: CGFloat { isNull ? 0 : max(width, 0) * max(height, 0) }
+}
+
 /// Triggers native macOS screenshot shortcuts via CGEvent (no Screen Recording needed).
 /// Screenshots go to the clipboard via the system shortcut, then we also save a copy
 /// to the local screenshots folder.
@@ -127,9 +182,9 @@ enum ScreenshotManager {
         return rep.representation(using: .png, properties: [:])
     }
 
-    /// Capture a specific region by taking a full-screen screenshot and cropping.
-    /// Uses native screencapture command so no Screen Recording permission needed.
-    /// The rect is in CG coordinates (top-left origin).
+    /// Capture a specific region directly in global Core Graphics coordinates.
+    /// Direct capture avoids incorrect main-screen scale assumptions on mixed-DPI
+    /// and multi-monitor setups.
     static func captureAndSaveRegion(_ rect: CGRect) {
         var shouldProceed = false
         captureQueue.sync {
@@ -146,10 +201,6 @@ enum ScreenshotManager {
         
         logger.info("Starting region capture")
         
-        // Use screencapture command to capture full screen to a temp file (no clipboard)
-        // This avoids any interference with clipboard-based polling
-        let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("screenshot_temp_\(UUID().uuidString).png")
-        
         DispatchQueue.global(qos: .userInteractive).async {
             defer {
                 captureQueue.sync {
@@ -158,54 +209,9 @@ enum ScreenshotManager {
                 logger.debug("Region capture complete")
             }
             
-            // Capture full screen to temp file (silent, no clipboard)
-            let captureProcess = Process()
-            captureProcess.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            captureProcess.arguments = ["-x", tempFile.path]  // -x = silent
-            
             do {
-                try captureProcess.run()
-                captureProcess.waitUntilExit()
-                
-                guard captureProcess.terminationStatus == 0,
-                      FileManager.default.fileExists(atPath: tempFile.path) else {
-                    logger.warning("screencapture failed or file not created")
-                    return
-                }
-                
-                // Load the full screenshot
-                guard let fullImageData = try? Data(contentsOf: tempFile),
-                      let fullImage = NSImage(data: fullImageData),
-                      let fullCGImage = fullImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-                    logger.warning("Failed to load screenshot for cropping")
-                    try? FileManager.default.removeItem(at: tempFile)
-                    return
-                }
-                
-                // Clean up temp file
-                try? FileManager.default.removeItem(at: tempFile)
-                
-                // Account for screen scale (Retina displays)
-                let scale = NSScreen.main?.backingScaleFactor ?? 1.0
-                let scaledRect = CGRect(
-                    x: rect.origin.x * scale,
-                    y: rect.origin.y * scale,
-                    width: rect.width * scale,
-                    height: rect.height * scale
-                )
-                
-                // Crop the image
-                guard let croppedCGImage = fullCGImage.cropping(to: scaledRect) else {
-                    logger.warning("Failed to crop image to region")
-                    return
-                }
-                
-                // Convert to PNG data
-                let croppedImage = NSImage(cgImage: croppedCGImage, size: NSSize(width: rect.width, height: rect.height))
-                guard let tiffData = croppedImage.tiffRepresentation,
-                      let bitmap = NSBitmapImageRep(data: tiffData),
-                      let pngData = bitmap.representation(using: .png, properties: [:]) else {
-                    logger.warning("Failed to convert cropped image to PNG")
+                guard let pngData = captureRegion(rect) else {
+                    logger.warning("Failed to capture saved region; verify Screen Recording permission")
                     return
                 }
                 
@@ -235,27 +241,18 @@ enum ScreenshotManager {
                 }
             } catch {
                 logger.error("Failed region capture: \(error.localizedDescription)")
-                try? FileManager.default.removeItem(at: tempFile)
             }
         }
     }
 
     /// Check whether a CG-coordinate rect is visible on any connected screen.
     static func isRegionOnScreen(_ rect: CGRect) -> Bool {
-        guard let primaryHeight = NSScreen.screens.first?.frame.height else { return false }
-        for screen in NSScreen.screens {
-            // Convert Cocoa screen frame to CG coordinates (flip Y)
-            let cgScreenRect = CGRect(
-                x: screen.frame.origin.x,
-                y: primaryHeight - screen.frame.maxY,
-                width: screen.frame.width,
-                height: screen.frame.height
-            )
-            if cgScreenRect.intersects(rect) {
-                return true
+        NSScreen.screens.contains { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                return false
             }
+            return CGDisplayBounds(number.uint32Value).intersection(rect).area >= 4
         }
-        return false
     }
 
     /// Open the screenshot folder in Finder.

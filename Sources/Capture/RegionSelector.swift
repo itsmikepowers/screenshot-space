@@ -29,7 +29,12 @@ class RegionSelector {
             window.acceptsMouseMovedEvents = true
             window.hasShadow = false
 
-            let view = RegionSelectionView(frame: screen.frame)
+            // A window's content view uses window-local coordinates. Passing the
+            // display's global origin here caused invalid/negative geometry on
+            // displays positioned left of or above the primary display.
+            let view = RegionSelectionView(
+                frame: NSRect(origin: .zero, size: screen.frame.size)
+            )
             view.onComplete = { [weak self] cocoaRect in
                 self?.finishWithRect(cocoaRect)
             }

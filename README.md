@@ -10,8 +10,8 @@ A fast macOS screenshot utility that lives in your menu bar. Capture, organize, 
 
 ## Features
 
-- **Tap modifier** → Full-screen screenshot to clipboard
-- **Hold modifier** → Drag to select a region
+- **Control–Option–3** → Full-screen screenshot to clipboard
+- **Hold Option** → Drag to select a region
 - **Region recapture** → Define a region once, re-capture it instantly with a hotkey
 - **OCR search** → Find text inside your screenshots using on-device Vision
 - **Menu bar access** → Recent screenshots at your fingertips
@@ -23,7 +23,7 @@ A fast macOS screenshot utility that lives in your menu bar. Capture, organize, 
 
 ### Download DMG
 
-1. Download [ScreenshotSpace-1.0.13.dmg](releases/ScreenshotSpace-1.0.13.dmg)
+1. Download the latest DMG from `releases/`
 2. Open the DMG and drag Screenshot Space to Applications
 3. Launch from Applications
 4. Grant Accessibility permission when prompted
@@ -42,9 +42,9 @@ cd screenshot-space
 
 | Action | Result |
 |--------|--------|
-| Tap `⌥ Option` | Capture entire screen |
+| `⌃⌥3` | Capture entire screen |
 | Hold `⌥ Option` | Drag to select area |
-| Tap `🌐 Fn` | Re-capture defined region |
+| `⌃⌥R` | Re-capture defined region |
 | `⌘A` | Select all screenshots |
 | `⌘C` | Copy selected to clipboard |
 | `Delete` | Delete selected |
@@ -56,9 +56,9 @@ cd screenshot-space
 
 | Setting | Description |
 |---------|-------------|
-| Hotkey | Modifier keys for screenshots (default: Option) |
-| Recapture Hotkey | Modifier keys for region recapture (default: Fn) |
-| Hold Threshold | Time before drag-select activates |
+| Hotkey | Hold Option for area selection, with configurable alternatives |
+| Recapture Hotkey | Shortcut for saved-region capture |
+| Library Health | OCR status, repair, cleanup, and duplicate removal |
 | Screenshot Directory | Where screenshots are saved |
 | Launch at Login | Start with macOS |
 

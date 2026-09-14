@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import CryptoKit
 import os.log
 
 // MARK: - Notifications
@@ -15,7 +16,6 @@ struct ScreenshotItem: Identifiable, Equatable {
     let url: URL
     let filename: String
     let date: Date
-    let thumbnail: NSImage
     var extractedText: String?
     var wordCount: Int?
     var isProcessingOCR: Bool
@@ -39,6 +39,13 @@ struct ScreenshotItem: Identifiable, Equatable {
 // MARK: - Store
 
 class ScreenshotStore: ObservableObject {
+    struct LibraryHealth {
+        var screenshotCount = 0
+        var indexedCount = 0
+        var pendingOCRCount = 0
+        var databaseBytes: Int64 = 0
+        var legacySidecarCount = 0
+    }
     /// Shared instance so Gallery and Search use the same store.
     static let shared = ScreenshotStore()
     
@@ -47,19 +54,36 @@ class ScreenshotStore: ObservableObject {
     @Published var screenshots: [ScreenshotItem] = []
     /// True while a directory scan / thumbnail pass is in flight. Starts true so the gallery does not flash “empty” on cold launch.
     @Published var isLoading = true
+    @Published private(set) var isBackfilling = false
+    @Published private(set) var libraryHealth = LibraryHealth()
+    @Published private(set) var isRunningMaintenance = false
+    @Published private(set) var maintenanceMessage: String?
 
     private var directory: URL { ScreenshotManager.saveDirectory }
     private var directoryMonitor: DispatchSourceFileSystemObject?
-    private var isBackfilling = false
     private var pendingReload: DispatchWorkItem?
     private let reloadDebounceInterval: TimeInterval = 0.3
     private var isFirstLoad = true
+    private var didApplyAutomaticCleanup = false
 
     init() {
-        loadScreenshots(streaming: true)
-        startWatching()
-        backfillOCR()
         observeOCRCompletion()
+        bootstrapDirectory(streaming: true)
+    }
+
+    private func bootstrapDirectory(streaming: Bool) {
+        isBackfilling = true
+        let targetDirectory = directory
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            OCRProcessor.migrateLegacySidecars(in: targetDirectory)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isBackfilling = false
+                self.loadScreenshots(streaming: streaming)
+                self.startWatching()
+                self.backfillOCR()
+            }
+        }
     }
     
     private func observeOCRCompletion() {
@@ -81,6 +105,7 @@ class ScreenshotStore: ObservableObject {
         screenshots[index].extractedText = metadata?.extractedText
         screenshots[index].wordCount = metadata?.wordCount
         screenshots[index].isProcessingOCR = false
+        refreshLibraryHealth()
         
         Self.logger.debug("Updated OCR for: \(url.lastPathComponent)")
     }
@@ -92,9 +117,7 @@ class ScreenshotStore: ObservableObject {
     /// Re-initialize for a new screenshot directory.
     func reloadForNewDirectory() {
         stopWatching()
-        loadScreenshots(streaming: false)
-        startWatching()
-        backfillOCR()
+        bootstrapDirectory(streaming: false)
     }
     
     private func stopWatching() {
@@ -154,6 +177,12 @@ class ScreenshotStore: ObservableObject {
                     return (url, date)
                 }
                 .sorted { $0.1 > $1.1 }
+
+            let metadataByPath = OCRProcessor.loadAllMetadata(in: self.directory)
+            OCRProcessor.removeStaleMetadata(
+                validPaths: Set(sortedFiles.map { $0.url.path }),
+                in: self.directory
+            )
             
             Self.logger.debug("Found \(sortedFiles.count) screenshots to load (streaming: \(shouldStream))")
             
@@ -164,25 +193,16 @@ class ScreenshotStore: ObservableObject {
                 batch.reserveCapacity(batchSize)
                 
                 for (index, file) in sortedFiles.enumerated() {
-                    autoreleasepool {
-                        guard let thumbnail = Self.loadThumbnail(from: file.url) else {
-                            Self.logger.debug("Failed to load thumbnail: \(file.url.lastPathComponent)")
-                            return
-                        }
-                        
-                        let metadata = OCRProcessor.loadMetadata(for: file.url)
-                        
-                        let item = ScreenshotItem(
-                            url: file.url,
-                            filename: file.url.deletingPathExtension().lastPathComponent,
-                            date: file.date,
-                            thumbnail: thumbnail,
-                            extractedText: metadata?.extractedText,
-                            wordCount: metadata?.wordCount,
-                            isProcessingOCR: metadata == nil
-                        )
-                        batch.append(item)
-                    }
+                    let metadata = metadataByPath[file.url.standardizedFileURL.resolvingSymlinksInPath().path]
+                    let item = ScreenshotItem(
+                        url: file.url,
+                        filename: file.url.deletingPathExtension().lastPathComponent,
+                        date: file.date,
+                        extractedText: metadata?.extractedText,
+                        wordCount: metadata?.wordCount,
+                        isProcessingOCR: metadata == nil
+                    )
+                    batch.append(item)
                     
                     // Publish batch when full or at end
                     let isLastItem = index == sortedFiles.count - 1
@@ -200,31 +220,29 @@ class ScreenshotStore: ObservableObject {
                 DispatchQueue.main.async { [weak self] in
                     self?.isFirstLoad = false
                     self?.isLoading = false
+                    self?.refreshLibraryHealth()
+                    self?.applyAutomaticCleanupIfNeeded()
                     Self.logger.debug("Finished streaming all screenshots")
                 }
             } else {
                 // Load all at once for subsequent reloads
-                let items: [ScreenshotItem] = sortedFiles.compactMap { file in
-                    autoreleasepool {
-                        guard let thumbnail = Self.loadThumbnail(from: file.url) else {
-                            return nil
-                        }
-                        let metadata = OCRProcessor.loadMetadata(for: file.url)
-                        return ScreenshotItem(
-                            url: file.url,
-                            filename: file.url.deletingPathExtension().lastPathComponent,
-                            date: file.date,
-                            thumbnail: thumbnail,
-                            extractedText: metadata?.extractedText,
-                            wordCount: metadata?.wordCount,
-                            isProcessingOCR: metadata == nil
-                        )
-                    }
+                let items: [ScreenshotItem] = sortedFiles.map { file in
+                    let metadata = metadataByPath[file.url.standardizedFileURL.resolvingSymlinksInPath().path]
+                    return ScreenshotItem(
+                        url: file.url,
+                        filename: file.url.deletingPathExtension().lastPathComponent,
+                        date: file.date,
+                        extractedText: metadata?.extractedText,
+                        wordCount: metadata?.wordCount,
+                        isProcessingOCR: metadata == nil
+                    )
                 }
                 
                 DispatchQueue.main.async { [weak self] in
                     self?.screenshots = items
                     self?.isLoading = false
+                    self?.refreshLibraryHealth()
+                    self?.applyAutomaticCleanupIfNeeded()
                     Self.logger.debug("Finished loading all screenshots")
                 }
             }
@@ -273,6 +291,7 @@ class ScreenshotStore: ObservableObject {
     // MARK: - OCR Backfill
 
     private func backfillOCR() {
+        guard !isBackfilling else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self = self else { return }
 
@@ -292,9 +311,12 @@ class ScreenshotStore: ObservableObject {
                 return
             }
 
+            let indexedPaths = Set(OCRProcessor.loadAllMetadata(in: self.directory).keys)
             let unprocessed = files
                 .filter { $0.pathExtension.lowercased() == "png" }
-                .filter { !OCRProcessor.hasSidecar(for: $0) }
+                .filter {
+                    !indexedPaths.contains($0.standardizedFileURL.resolvingSymlinksInPath().path)
+                }
             
             Self.logger.info("OCR backfill: \(unprocessed.count) files to process")
 
@@ -331,17 +353,10 @@ class ScreenshotStore: ObservableObject {
                 date = Date()
             }
             
-            // Load thumbnail
-            guard let thumbnail = Self.loadThumbnail(from: url) else {
-                Self.logger.warning("Failed to load thumbnail for new screenshot: \(url.lastPathComponent)")
-                return
-            }
-            
             let item = ScreenshotItem(
                 url: url,
                 filename: url.deletingPathExtension().lastPathComponent,
                 date: date,
-                thumbnail: thumbnail,
                 extractedText: nil,
                 wordCount: nil,
                 isProcessingOCR: true
@@ -364,8 +379,8 @@ class ScreenshotStore: ObservableObject {
         let fm = FileManager.default
         do {
             try fm.removeItem(at: item.url)
-            let sidecar = OCRProcessor.sidecarURL(for: item.url)
-            try? fm.removeItem(at: sidecar)
+            OCRProcessor.deleteMetadata(for: item.url)
+            ThumbnailCache.shared.remove(item.url)
             screenshots.removeAll { $0.url == item.url }
         } catch {
             Self.logger.error("Failed to delete screenshot: \(error.localizedDescription)")
@@ -403,12 +418,8 @@ class ScreenshotStore: ObservableObject {
 
         do {
             try fm.moveItem(at: item.url, to: newURL)
-
-            let oldSidecar = OCRProcessor.sidecarURL(for: item.url)
-            if fm.fileExists(atPath: oldSidecar.path) {
-                let newSidecar = OCRProcessor.sidecarURL(for: newURL)
-                try fm.moveItem(at: oldSidecar, to: newSidecar)
-            }
+            OCRProcessor.moveMetadata(from: item.url, to: newURL)
+            ThumbnailCache.shared.remove(item.url)
 
             return true
         } catch {
@@ -426,8 +437,8 @@ class ScreenshotStore: ObservableObject {
         for url in items {
             do {
                 try fm.removeItem(at: url)
-                let sidecar = OCRProcessor.sidecarURL(for: url)
-                try? fm.removeItem(at: sidecar)
+                OCRProcessor.deleteMetadata(for: url)
+                ThumbnailCache.shared.remove(url)
                 deletedURLs.insert(url)
             } catch {
                 Self.logger.error("Failed to delete: \(url.lastPathComponent) - \(error.localizedDescription)")
@@ -458,19 +469,121 @@ class ScreenshotStore: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting(urls)
     }
 
-    // MARK: - Thumbnail Generation
+    // MARK: - Search and diagnostics
 
-    private static func loadThumbnail(from url: URL, maxSize: CGFloat = 400) -> NSImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    func searchPaths(_ query: String) -> [String] {
+        OCRProcessor.search(query, in: directory)
+    }
 
-        let options: [CFString: Any] = [
-            kCGImageSourceThumbnailMaxPixelSize: maxSize,
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCache: false
-        ]
+    func databaseStats() -> OCRDatabase.Stats {
+        OCRProcessor.databaseStats(in: directory)
+    }
 
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+    func repairSearchIndex() {
+        guard !isBackfilling else { return }
+        backfillOCR()
+    }
+
+    func refreshLibraryHealth() {
+        let screenshotCount = screenshots.count
+        let pendingOCRCount = screenshots.lazy.filter(\.isProcessingOCR).count
+        let targetDirectory = directory
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let stats = OCRProcessor.databaseStats(in: targetDirectory)
+            DispatchQueue.main.async {
+                self?.libraryHealth = LibraryHealth(
+                    screenshotCount: screenshotCount,
+                    indexedCount: stats.indexedCount,
+                    pendingOCRCount: pendingOCRCount,
+                    databaseBytes: stats.databaseBytes,
+                    legacySidecarCount: stats.legacySidecarCount
+                )
+            }
+        }
+    }
+
+    func removeExactDuplicates() {
+        guard !isRunningMaintenance else { return }
+        isRunningMaintenance = true
+        maintenanceMessage = "Looking for exact duplicates…"
+        let items = screenshots
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let fileManager = FileManager.default
+            let bySize = Dictionary(grouping: items) { item -> Int64 in
+                Int64((try? item.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1)
+            }
+            var duplicateURLs: [URL] = []
+            for candidates in bySize.values where candidates.count > 1 {
+                var byDigest: [String: [ScreenshotItem]] = [:]
+                for item in candidates {
+                    autoreleasepool {
+                        guard let data = try? Data(contentsOf: item.url, options: .mappedIfSafe) else { return }
+                        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                        byDigest[digest, default: []].append(item)
+                    }
+                }
+                for matches in byDigest.values where matches.count > 1 {
+                    let sorted = matches.sorted { $0.date > $1.date }
+                    duplicateURLs.append(contentsOf: sorted.dropFirst().map(\.url))
+                }
+            }
+
+            var removed = 0
+            for url in duplicateURLs {
+                do {
+                    try fileManager.trashItem(at: url, resultingItemURL: nil)
+                    OCRProcessor.deleteMetadata(for: url)
+                    removed += 1
+                } catch {
+                    Self.logger.error("Failed to trash duplicate \(url.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isRunningMaintenance = false
+                self.maintenanceMessage = removed == 0
+                    ? "No exact duplicates found."
+                    : "Moved \(removed) exact duplicate\(removed == 1 ? "" : "s") to Trash."
+                ThumbnailCache.shared.removeAll()
+                self.loadScreenshots(streaming: false)
+            }
+        }
+    }
+
+    func cleanUpScreenshots(olderThanDays days: Int) {
+        guard days > 0, !isRunningMaintenance else { return }
+        isRunningMaintenance = true
+        maintenanceMessage = "Cleaning up old screenshots…"
+        let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? .distantPast
+        let targets = screenshots.filter { $0.date < cutoff }
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let fileManager = FileManager.default
+            var removed = 0
+            for item in targets {
+                do {
+                    try fileManager.trashItem(at: item.url, resultingItemURL: nil)
+                    OCRProcessor.deleteMetadata(for: item.url)
+                    removed += 1
+                } catch {
+                    Self.logger.error("Failed to trash old screenshot \(item.url.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isRunningMaintenance = false
+                self.maintenanceMessage = "Moved \(removed) old screenshot\(removed == 1 ? "" : "s") to Trash."
+                ThumbnailCache.shared.removeAll()
+                self.loadScreenshots(streaming: false)
+            }
+        }
+    }
+
+    private func applyAutomaticCleanupIfNeeded() {
+        guard !didApplyAutomaticCleanup else { return }
+        didApplyAutomaticCleanup = true
+        let days = UserDefaults.standard.integer(forKey: "retentionDays")
+        if days > 0 { cleanUpScreenshots(olderThanDays: days) }
     }
 }

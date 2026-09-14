@@ -3,26 +3,12 @@ import SwiftUI
 struct SearchView: View {
     @ObservedObject private var store = ScreenshotStore.shared
     @State private var query = ""
+    @State private var results: [ScreenshotItem] = []
+    @State private var isSearching = false
     @AppStorage("searchViewMode") private var viewMode: String = "list"
 
     private var mode: ViewMode { ViewMode(rawValue: viewMode) ?? .list }
     private let columns = [GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 16)]
-
-    private var results: [ScreenshotItem] {
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return [] }
-        let lowered = trimmed.lowercased()
-
-        return store.screenshots.filter { item in
-            if let text = item.extractedText, text.lowercased().contains(lowered) {
-                return true
-            }
-            if item.filename.lowercased().contains(lowered) {
-                return true
-            }
-            return false
-        }
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,12 +47,69 @@ struct SearchView: View {
             // Results
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
                 emptyPrompt
+            } else if isSearching {
+                searchingState
             } else if results.isEmpty {
                 noResults
             } else {
                 resultsList
             }
         }
+        .task(id: query) {
+            await updateResults()
+        }
+        .onReceive(store.$screenshots.dropFirst()) { _ in
+            Task { await updateResults(skipDelay: true) }
+        }
+    }
+
+    private func updateResults(skipDelay: Bool = false) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            results = []
+            isSearching = false
+            return
+        }
+
+        isSearching = true
+        if !skipDelay {
+            do {
+                try await Task.sleep(nanoseconds: 150_000_000)
+            } catch {
+                return
+            }
+        }
+        let directory = ScreenshotManager.saveDirectory
+        let paths = await Task.detached(priority: .userInitiated) {
+            OCRProcessor.search(trimmed, in: directory)
+        }.value
+        guard !Task.isCancelled else { return }
+
+        let itemsByPath = Dictionary(uniqueKeysWithValues: store.screenshots.map {
+            ($0.url.standardizedFileURL.resolvingSymlinksInPath().path, $0)
+        })
+        var matched = paths.compactMap { itemsByPath[$0] }
+
+        // Newly captured files can be searched by filename while OCR is pending.
+        let existing = Set(matched.map { $0.url.path })
+        let filenameMatches = store.screenshots.filter {
+            !existing.contains($0.url.path)
+                && $0.filename.localizedCaseInsensitiveContains(trimmed)
+        }
+        matched.append(contentsOf: filenameMatches)
+        results = matched
+        isSearching = false
+    }
+
+    private var searchingState: some View {
+        VStack(spacing: 12) {
+            Spacer()
+            ProgressView()
+            Text("Searching…")
+                .foregroundColor(.secondary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Empty Prompt
@@ -149,15 +192,10 @@ struct SearchView: View {
             .contextMenu {
                 searchContextMenu(for: item)
             }
-            .overlay {
-                FileDragExportHost(
-                    urls: [item.url],
-                    onLeftClick: { _ in
-                        ScreenshotPreviewWindowPresenter.present(item: item, store: store)
-                    }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onTapGesture {
+                ScreenshotPreviewWindowPresenter.present(item: item, store: store)
             }
+            .draggable(item.url)
     }
 
     private func searchListItem(for item: ScreenshotItem) -> some View {
@@ -166,15 +204,10 @@ struct SearchView: View {
             .contextMenu {
                 searchContextMenu(for: item)
             }
-            .overlay {
-                FileDragExportHost(
-                    urls: [item.url],
-                    onLeftClick: { _ in
-                        ScreenshotPreviewWindowPresenter.present(item: item, store: store)
-                    }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onTapGesture {
+                ScreenshotPreviewWindowPresenter.present(item: item, store: store)
             }
+            .draggable(item.url)
     }
 
     @ViewBuilder
@@ -227,8 +260,7 @@ struct SearchResultRow: View {
     var body: some View {
         HStack(spacing: 14) {
             // Thumbnail
-            Image(nsImage: item.thumbnail)
-                .resizable()
+            ThumbnailImage(url: item.url, maxPixelSize: 112)
                 .aspectRatio(contentMode: .fill)
                 .frame(width: 56, height: 42)
                 .cornerRadius(6)

@@ -18,8 +18,8 @@ enum AccessibilityPermissionStatus: Equatable {
 
     var detail: String {
         isGranted
-            ? "Screenshot Space can monitor the Option key."
-            : "Grant Accessibility access in System Settings to enable the Option key shortcut."
+            ? "Screenshot Space can monitor your configured capture shortcuts."
+            : "Grant Accessibility access in System Settings to enable global capture shortcuts."
     }
 
     var symbolName: String {
@@ -60,12 +60,14 @@ enum TriggerType: String, CaseIterable, Identifiable {
 struct ScreenshotModeConfig: Equatable {
     var isEnabled: Bool
     var modifiers: UInt64
+    var keyCode: UInt16?
     var triggerType: TriggerType
     var holdThreshold: Double
     
     static let defaultFullScreen = ScreenshotModeConfig(
         isEnabled: true,
-        modifiers: CGEventFlags.maskAlternate.rawValue,
+        modifiers: CGEventFlags([.maskControl, .maskAlternate]).rawValue,
+        keyCode: 0x14,
         triggerType: .tap,
         holdThreshold: 0.35
     )
@@ -73,13 +75,15 @@ struct ScreenshotModeConfig: Equatable {
     static let defaultDrag = ScreenshotModeConfig(
         isEnabled: true,
         modifiers: CGEventFlags.maskAlternate.rawValue,
+        keyCode: nil,
         triggerType: .tapAndHold,
-        holdThreshold: 0.35
+        holdThreshold: 0.25
     )
     
     static let defaultRegion = ScreenshotModeConfig(
         isEnabled: false,
-        modifiers: CGEventFlags([.maskSecondaryFn]).rawValue,
+        modifiers: CGEventFlags([.maskControl, .maskAlternate]).rawValue,
+        keyCode: 0x0F,
         triggerType: .tap,
         holdThreshold: 0.35
     )
@@ -100,7 +104,18 @@ struct ScreenshotModeConfig: Equatable {
             if flags.contains(.maskAlternate) { parts.append("⌥ Option") }
             if flags.contains(.maskCommand) { parts.append("⌘ Command") }
         }
+        if let keyCode { parts.append(Self.label(for: keyCode)) }
         return parts.isEmpty ? "None" : parts.joined(separator: short ? "" : " + ")
+    }
+
+    static func label(for keyCode: UInt16) -> String {
+        switch keyCode {
+        case 0x14: return "3"
+        case 0x15: return "4"
+        case 0x0F: return "R"
+        case 0x01: return "S"
+        default: return "Key \(keyCode)"
+        }
     }
 }
 
@@ -164,17 +179,21 @@ class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(screenshotDirectory, forKey: "screenshotDirectory") }
     }
 
-    @Published var lastCapturedRegion: CGRect? {
+    @Published var savedCaptureRegion: SavedCaptureRegion? {
         didSet {
-            if let r = lastCapturedRegion {
-                UserDefaults.standard.set(
-                    "\(r.origin.x),\(r.origin.y),\(r.size.width),\(r.size.height)",
-                    forKey: "lastCapturedRegion"
-                )
-            } else {
+            if let region = savedCaptureRegion,
+               let data = try? JSONEncoder().encode(region) {
+                UserDefaults.standard.set(data, forKey: "savedCaptureRegion")
                 UserDefaults.standard.removeObject(forKey: "lastCapturedRegion")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "savedCaptureRegion")
             }
         }
+    }
+
+    var lastCapturedRegion: CGRect? {
+        get { savedCaptureRegion?.resolvedRect() }
+        set { savedCaptureRegion = newValue.flatMap(SavedCaptureRegion.init(globalRect:)) }
     }
 
     // Legacy computed property - maps to regionMode for backward compatibility
@@ -246,7 +265,7 @@ class AppState: ObservableObject {
                 let m1 = modes[i]
                 let m2 = modes[j]
                 
-                if m1.1.modifiers == m2.1.modifiers {
+                if m1.1.modifiers == m2.1.modifiers && m1.1.keyCode == m2.1.keyCode {
                     if m1.1.triggerType == m2.1.triggerType {
                         conflicts.append(HotkeyConflict(
                             mode1: m1.0,
@@ -325,7 +344,7 @@ class AppState: ObservableObject {
 
         switch monitorStatus {
         case .active:
-            return "The global Option key listener is ready to capture."
+            return "The global shortcut listener is ready to capture."
         case .inactive:
             return "Accessibility is granted, but the listener is not running yet."
         case .failedToStart(let message):
@@ -339,21 +358,38 @@ class AppState: ObservableObject {
         let defaults = UserDefaults.standard
 
         // Load screenshot mode configurations
-        self.fullScreenMode = Self.loadModeConfig(defaults: defaults, key: "fullScreenMode", legacy: (
+        var fullScreenConfig = Self.loadModeConfig(defaults: defaults, key: "fullScreenMode", legacy: (
             modifiersKey: "hotkeyModifiers",
             defaultConfig: .defaultFullScreen
         ))
         
-        self.dragMode = Self.loadModeConfig(defaults: defaults, key: "dragMode", legacy: (
+        let dragConfig = Self.loadModeConfig(defaults: defaults, key: "dragMode", legacy: (
             modifiersKey: "hotkeyModifiers",
             defaultConfig: .defaultDrag
         ))
+
+        // Preserve deliberate modifier-only capture gestures. Only the old
+        // full-screen tap is migrated because a quick Option press is too easy
+        // to trigger accidentally; holding Option for area selection remains.
+        let optionOnly = CGEventFlags.maskAlternate.rawValue
+        if fullScreenConfig.keyCode == nil && fullScreenConfig.modifiers == optionOnly && fullScreenConfig.triggerType == .tap {
+            fullScreenConfig.modifiers = ScreenshotModeConfig.defaultFullScreen.modifiers
+            fullScreenConfig.keyCode = ScreenshotModeConfig.defaultFullScreen.keyCode
+        }
+        self.fullScreenMode = fullScreenConfig
+        self.dragMode = dragConfig
         
         // For region mode, also check legacy holdThreshold
         var regionConfig = Self.loadModeConfig(defaults: defaults, key: "regionMode", legacy: (
             modifiersKey: "recaptureHotkeyModifiers",
             defaultConfig: .defaultRegion
         ))
+        let regionLegacyModifiers = CGEventFlags([.maskSecondaryFn, .maskShift]).rawValue
+        if regionConfig.keyCode == nil && (regionConfig.modifiers == CGEventFlags.maskSecondaryFn.rawValue || regionConfig.modifiers == regionLegacyModifiers) {
+            regionConfig.modifiers = ScreenshotModeConfig.defaultRegion.modifiers
+            regionConfig.keyCode = ScreenshotModeConfig.defaultRegion.keyCode
+            regionConfig.triggerType = .tap
+        }
         // If we loaded from legacy, check if a region was defined (which means it should be enabled)
         if defaults.object(forKey: "regionMode") == nil && defaults.string(forKey: "lastCapturedRegion") != nil {
             regionConfig.isEnabled = true
@@ -375,16 +411,21 @@ class AppState: ObservableObject {
         self.screenshotDirectory = defaults.string(forKey: "screenshotDirectory")
             ?? ScreenshotManager.defaultDirectoryPath
 
-        // Restore recapture region
-        if let regionString = defaults.string(forKey: "lastCapturedRegion") {
+        // Restore the display-anchored region, migrating legacy absolute coordinates.
+        if let data = defaults.data(forKey: "savedCaptureRegion"),
+           let saved = try? JSONDecoder().decode(SavedCaptureRegion.self, from: data) {
+            self.savedCaptureRegion = saved
+        } else if let regionString = defaults.string(forKey: "lastCapturedRegion") {
             let parts = regionString.split(separator: ",").compactMap { Double($0) }
             if parts.count == 4 {
-                self.lastCapturedRegion = CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
+                self.savedCaptureRegion = SavedCaptureRegion(
+                    globalRect: CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
+                )
             } else {
-                self.lastCapturedRegion = nil
+                self.savedCaptureRegion = nil
             }
         } else {
-            self.lastCapturedRegion = nil
+            self.savedCaptureRegion = nil
         }
 
         self.accessibilityStatus = AXIsProcessTrusted() ? .granted : .missing
@@ -402,6 +443,10 @@ class AppState: ObservableObject {
         if defaults.object(forKey: "dragMode") == nil && defaults.object(forKey: "holdThreshold") != nil {
             self.dragMode.holdThreshold = defaults.double(forKey: "holdThreshold")
         }
+
+        saveFullScreenMode()
+        saveDragMode()
+        saveRegionMode()
     }
     
     // MARK: - Mode Config Persistence
@@ -416,6 +461,7 @@ class AppState: ObservableObject {
             return ScreenshotModeConfig(
                 isEnabled: dict["isEnabled"] as? Bool ?? legacy.defaultConfig.isEnabled,
                 modifiers: (dict["modifiers"] as? NSNumber)?.uint64Value ?? legacy.defaultConfig.modifiers,
+                keyCode: (dict["keyCode"] as? NSNumber)?.uint16Value,
                 triggerType: TriggerType(rawValue: dict["triggerType"] as? String ?? "") ?? legacy.defaultConfig.triggerType,
                 holdThreshold: dict["holdThreshold"] as? Double ?? legacy.defaultConfig.holdThreshold
             )
@@ -430,12 +476,15 @@ class AppState: ObservableObject {
     }
     
     private func saveModeConfig(_ config: ScreenshotModeConfig, key: String) {
-        let dict: [String: Any] = [
+        var dict: [String: Any] = [
             "isEnabled": config.isEnabled,
             "modifiers": NSNumber(value: config.modifiers),
             "triggerType": config.triggerType.rawValue,
             "holdThreshold": config.holdThreshold
         ]
+        if let keyCode = config.keyCode {
+            dict["keyCode"] = NSNumber(value: keyCode)
+        }
         if let data = try? JSONSerialization.data(withJSONObject: dict) {
             UserDefaults.standard.set(data, forKey: key)
         }

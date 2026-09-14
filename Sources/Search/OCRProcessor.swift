@@ -3,7 +3,8 @@ import Vision
 import AppKit
 import os.log
 
-/// Processes screenshots with Apple's Vision OCR and saves metadata as JSON sidecar files.
+/// Processes screenshots with Apple's Vision OCR and stores metadata in the
+/// library's transactional SQLite search index.
 enum OCRProcessor {
     
     private static let logger = Logger(subsystem: "com.screenshotspace", category: "OCRProcessor")
@@ -12,12 +13,6 @@ enum OCRProcessor {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter
-    }()
-    
-    private static let jsonEncoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return encoder
     }()
     
     private static let maxImageDimension: CGFloat = 8192
@@ -75,11 +70,7 @@ enum OCRProcessor {
                 processedAt: iso8601Formatter.string(from: Date())
             )
 
-            let jsonURL = sidecarURL(for: url)
-
-            do {
-                let data = try jsonEncoder.encode(metadata)
-                try data.write(to: jsonURL, options: .atomic)
+            if OCRDatabase.shared.save(metadata, for: url) {
                 logger.debug("OCR complete: \(url.lastPathComponent) (\(words.count) words)")
                 
                 DispatchQueue.main.async {
@@ -89,23 +80,43 @@ enum OCRProcessor {
                         userInfo: ["url": url]
                     )
                 }
-            } catch {
-                logger.error("Failed to save OCR metadata: \(error.localizedDescription)")
+            } else {
+                logger.error("Failed to save OCR metadata")
             }
         }
     }
 
-    /// Load metadata from the JSON sidecar for a given screenshot URL.
-    /// Returns `nil` if no sidecar exists yet.
+    /// Load metadata from the shared OCR database.
     static func loadMetadata(for imageURL: URL) -> ScreenshotMetadata? {
-        let jsonURL = sidecarURL(for: imageURL)
-        guard let data = try? Data(contentsOf: jsonURL) else { return nil }
-        do {
-            return try JSONDecoder().decode(ScreenshotMetadata.self, from: data)
-        } catch {
-            logger.debug("Failed to decode metadata for \(imageURL.lastPathComponent): \(error.localizedDescription)")
-            return nil
-        }
+        OCRDatabase.shared.metadata(for: imageURL)
+    }
+
+    static func loadAllMetadata(in directory: URL) -> [String: ScreenshotMetadata] {
+        OCRDatabase.shared.allMetadata(in: directory)
+    }
+
+    static func search(_ query: String, in directory: URL) -> [String] {
+        OCRDatabase.shared.search(query, in: directory)
+    }
+
+    static func migrateLegacySidecars(in directory: URL) {
+        OCRDatabase.shared.migrateLegacySidecars(in: directory)
+    }
+
+    static func deleteMetadata(for imageURL: URL) {
+        OCRDatabase.shared.deleteMetadata(for: imageURL)
+    }
+
+    static func moveMetadata(from oldURL: URL, to newURL: URL) {
+        OCRDatabase.shared.moveMetadata(from: oldURL, to: newURL)
+    }
+
+    static func removeStaleMetadata(validPaths: Set<String>, in directory: URL) {
+        OCRDatabase.shared.removeEntriesNotIn(validPaths, directory: directory)
+    }
+
+    static func databaseStats(in directory: URL) -> OCRDatabase.Stats {
+        OCRDatabase.shared.stats(in: directory)
     }
 
     /// Returns the `.json` sidecar URL for a given image URL.
@@ -113,9 +124,9 @@ enum OCRProcessor {
         imageURL.deletingPathExtension().appendingPathExtension("json")
     }
 
-    /// Check whether a sidecar already exists for the given image.
+    /// Check whether OCR metadata already exists for the given image.
     static func hasSidecar(for imageURL: URL) -> Bool {
-        FileManager.default.fileExists(atPath: sidecarURL(for: imageURL).path)
+        OCRDatabase.shared.contains(imageURL)
     }
 
     // MARK: - Vision OCR

@@ -3,6 +3,10 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var appState: AppState
     @StateObject private var updater = Updater.shared
+    @ObservedObject private var store = ScreenshotStore.shared
+    @AppStorage("retentionDays") private var retentionDays = 0
+    @State private var confirmDuplicateRemoval = false
+    @State private var confirmCleanup = false
 
     var body: some View {
         Form {
@@ -47,6 +51,63 @@ struct SettingsView: View {
                 Toggle("Launch at Login", isOn: $appState.launchAtLogin)
             } header: {
                 Text("System")
+            }
+
+            Section {
+                diagnosticRow("Screenshots", value: "\(store.libraryHealth.screenshotCount)")
+                diagnosticRow("Search Index", value: "\(store.libraryHealth.indexedCount) indexed")
+                diagnosticRow("Pending OCR", value: "\(store.libraryHealth.pendingOCRCount)")
+                diagnosticRow(
+                    "Index Size",
+                    value: ByteCountFormatter.string(
+                        fromByteCount: store.libraryHealth.databaseBytes,
+                        countStyle: .file
+                    )
+                )
+                diagnosticRow("Legacy Sidecars", value: "\(store.libraryHealth.legacySidecarCount)")
+
+                HStack {
+                    Button("Repair Missing OCR") {
+                        store.repairSearchIndex()
+                    }
+                    .disabled(store.isBackfilling)
+                    if store.isBackfilling {
+                        ProgressView().controlSize(.small)
+                        Text("Repairing…").foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button("Refresh") {
+                        store.refreshLibraryHealth()
+                    }
+                }
+
+                Picker("Automatic Cleanup", selection: $retentionDays) {
+                    Text("Never").tag(0)
+                    Text("After 30 days").tag(30)
+                    Text("After 90 days").tag(90)
+                    Text("After 180 days").tag(180)
+                    Text("After 1 year").tag(365)
+                }
+
+                HStack {
+                    Button("Remove Exact Duplicates…") {
+                        confirmDuplicateRemoval = true
+                    }
+                    Button("Clean Up Now…") {
+                        confirmCleanup = true
+                    }
+                    .disabled(retentionDays == 0)
+                    Spacer()
+                    if store.isRunningMaintenance { ProgressView().controlSize(.small) }
+                }
+
+                if let message = store.maintenanceMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            } header: {
+                Text("Library Health")
             }
 
             // ── Permissions ──
@@ -108,6 +169,23 @@ struct SettingsView: View {
         .onAppear {
             appState.refreshSystemAccess()
             appState.refreshScreenRecordingPermission()
+            store.refreshLibraryHealth()
+        }
+        .alert("Remove Exact Duplicates?", isPresented: $confirmDuplicateRemoval) {
+            Button("Cancel", role: .cancel) {}
+            Button("Move Duplicates to Trash", role: .destructive) {
+                store.removeExactDuplicates()
+            }
+        } message: {
+            Text("One copy of each identical screenshot will be kept. Extra copies are recoverable from Trash.")
+        }
+        .alert("Clean Up Old Screenshots?", isPresented: $confirmCleanup) {
+            Button("Cancel", role: .cancel) {}
+            Button("Move to Trash", role: .destructive) {
+                store.cleanUpScreenshots(olderThanDays: retentionDays)
+            }
+        } message: {
+            Text("Screenshots older than \(retentionDays) days will be moved to Trash.")
         }
     }
 
@@ -236,5 +314,15 @@ struct SettingsView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    private func diagnosticRow(_ title: String, value: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(value)
+                .foregroundColor(.secondary)
+                .monospacedDigit()
+        }
     }
 }

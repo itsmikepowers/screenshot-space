@@ -15,7 +15,7 @@ struct OnboardingView: View {
             Text("Screenshot Space")
                 .font(.title.bold())
 
-            Text("Take screenshots with just the Option key.\nTap for full screen \u{2022} Hold to select an area.\nEverything goes straight to your clipboard.")
+            Text("Capture without interrupting your work.\nUse Control–Option–3 for full screen or hold Option for a selection.\nEverything goes straight to your clipboard.")
                 .multilineTextAlignment(.center)
                 .foregroundColor(.secondary)
                 .lineSpacing(3)
@@ -98,11 +98,11 @@ struct OnboardingView: View {
 
     private var onboardingMessage: String {
         if !appState.hasPermission {
-            return "Screenshot Space needs Accessibility access to detect the Option key and trigger screenshots. Grant access in System Settings, then return here."
+            return "Screenshot Space needs Accessibility access to detect your global capture shortcuts. Grant access in System Settings, then return here."
         }
 
         if appState.monitorStatus.isActive {
-            return "Accessibility is granted and the global Option key listener is ready to capture."
+            return "Accessibility is granted and the global shortcut listener is ready to capture."
         }
 
         return "Accessibility is granted, but the hotkey listener is not ready yet. Check Again to reconnect it without relaunching the app."

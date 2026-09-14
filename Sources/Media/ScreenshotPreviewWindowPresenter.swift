@@ -29,6 +29,7 @@ enum ScreenshotPreviewWindowPresenter {
         )
         window.title = item.filename
         window.center()
+        window.isRestorable = false
         window.setFrameAutosaveName("ScreenshotPreviewWindow")
         
         // CRITICAL: Set to false so WE control the window lifecycle, not AppKit.
