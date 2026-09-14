@@ -90,23 +90,25 @@ final class OCRDatabase {
         }
     }
 
-    func allMetadata(in directory: URL) -> [String: OCRProcessor.ScreenshotMetadata] {
+    /// Lightweight gallery state. OCR text stays inside SQLite until Search is used.
+    func metadataSummaries(in directory: URL) -> [String: Int] {
         queue.sync {
-            guard let db = openDatabase(in: directory) else { return [:] }
-            let sql = """
-                SELECT path, extracted_text, word_count, line_count,
-                       character_count, width, height, processed_at
-                FROM screenshot_metadata
-                """
-            guard let statement = prepare(sql, on: db) else { return [:] }
+            guard let db = openDatabase(in: directory),
+                  let statement = prepare("SELECT path, word_count FROM screenshot_metadata", on: db) else {
+                return [:]
+            }
             defer { sqlite3_finalize(statement) }
-            var result: [String: OCRProcessor.ScreenshotMetadata] = [:]
+            var result: [String: Int] = [:]
             while sqlite3_step(statement) == SQLITE_ROW {
                 guard let path = textColumn(statement, 0) else { continue }
-                result[path] = decodeMetadata(from: statement, offset: 1)
+                result[path] = Int(sqlite3_column_int64(statement, 1))
             }
             return result
         }
+    }
+
+    func indexedPaths(in directory: URL) -> Set<String> {
+        Set(metadataSummaries(in: directory).keys)
     }
 
     func contains(_ imageURL: URL) -> Bool {
@@ -122,6 +124,10 @@ final class OCRDatabase {
     }
 
     func search(_ query: String, in directory: URL) -> [String] {
+        searchMatches(query, in: directory).map(\.path)
+    }
+
+    func searchMatches(_ query: String, in directory: URL) -> [OCRProcessor.SearchMatch] {
         queue.sync {
             guard let db = openDatabase(in: directory) else { return [] }
             let tokens = query.split(whereSeparator: { $0.isWhitespace })
@@ -132,16 +138,27 @@ final class OCRDatabase {
             }.joined(separator: " AND ")
 
             guard let statement = prepare(
-                "SELECT path FROM screenshot_metadata_fts WHERE screenshot_metadata_fts MATCH ? ORDER BY rank",
+                """
+                SELECT m.path, m.extracted_text, m.word_count
+                FROM screenshot_metadata_fts AS f
+                JOIN screenshot_metadata AS m ON m.path = f.path
+                WHERE screenshot_metadata_fts MATCH ?
+                ORDER BY rank
+                """,
                 on: db
             ) else { return [] }
             defer { sqlite3_finalize(statement) }
             bind(expression, at: 1, to: statement)
-            var paths: [String] = []
+            var matches: [OCRProcessor.SearchMatch] = []
             while sqlite3_step(statement) == SQLITE_ROW {
-                if let path = textColumn(statement, 0) { paths.append(path) }
+                guard let path = textColumn(statement, 0) else { continue }
+                matches.append(OCRProcessor.SearchMatch(
+                    path: path,
+                    extractedText: textColumn(statement, 1) ?? "",
+                    wordCount: Int(sqlite3_column_int64(statement, 2))
+                ))
             }
-            return paths
+            return matches
         }
     }
 

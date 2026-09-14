@@ -1,9 +1,15 @@
 import SwiftUI
 
+private struct ScreenshotSearchResult: Identifiable {
+    var id: URL { item.url }
+    let item: ScreenshotItem
+    let extractedText: String?
+}
+
 struct SearchView: View {
     @ObservedObject private var store = ScreenshotStore.shared
     @State private var query = ""
-    @State private var results: [ScreenshotItem] = []
+    @State private var results: [ScreenshotSearchResult] = []
     @State private var isSearching = false
     @AppStorage("searchViewMode") private var viewMode: String = "list"
 
@@ -58,7 +64,7 @@ struct SearchView: View {
         .task(id: query) {
             await updateResults()
         }
-        .onReceive(store.$screenshots.dropFirst()) { _ in
+        .onReceive(store.$totalScreenshotCount.dropFirst()) { _ in
             Task { await updateResults(skipDelay: true) }
         }
     }
@@ -80,21 +86,20 @@ struct SearchView: View {
             }
         }
         let directory = ScreenshotManager.saveDirectory
-        let paths = await Task.detached(priority: .userInitiated) {
-            OCRProcessor.search(trimmed, in: directory)
+        let matches = await Task.detached(priority: .userInitiated) {
+            OCRProcessor.searchMatches(trimmed, in: directory)
         }.value
         guard !Task.isCancelled else { return }
 
-        let itemsByPath = Dictionary(uniqueKeysWithValues: store.screenshots.map {
-            ($0.url.standardizedFileURL.resolvingSymlinksInPath().path, $0)
-        })
-        var matched = paths.compactMap { itemsByPath[$0] }
+        var matched = matches.compactMap { match -> ScreenshotSearchResult? in
+            guard let item = store.item(forCanonicalPath: match.path, wordCount: match.wordCount) else { return nil }
+            return ScreenshotSearchResult(item: item, extractedText: match.extractedText)
+        }
 
         // Newly captured files can be searched by filename while OCR is pending.
-        let existing = Set(matched.map { $0.url.path })
-        let filenameMatches = store.screenshots.filter {
-            !existing.contains($0.url.path)
-                && $0.filename.localizedCaseInsensitiveContains(trimmed)
+        let existing = Set(matches.map(\.path))
+        let filenameMatches = store.filenameMatches(trimmed, excluding: existing).map {
+            ScreenshotSearchResult(item: $0, extractedText: nil)
         }
         matched.append(contentsOf: filenameMatches)
         results = matched
@@ -123,7 +128,7 @@ struct SearchView: View {
             Text("Search Your Screenshots")
                 .font(.title2.bold())
                 .foregroundColor(.secondary)
-            Text("Type to search text found inside your screenshots.\nAll text is extracted automatically using on-device OCR.")
+            Text("Type to search text found inside your screenshots.\nNew images are indexed on-device while this window is open.")
                 .font(.body)
                 .foregroundColor(.secondary.opacity(0.7))
                 .multilineTextAlignment(.center)
@@ -143,7 +148,7 @@ struct SearchView: View {
             Text("No Matches")
                 .font(.title2.bold())
                 .foregroundColor(.secondary)
-            Text("No screenshots contain \"\(query)\".\nNew screenshots are processed automatically.")
+            Text("No screenshots contain \"\(query)\".\nNew screenshots are indexed while this window is open.")
                 .font(.body)
                 .foregroundColor(.secondary.opacity(0.7))
                 .multilineTextAlignment(.center)
@@ -170,15 +175,15 @@ struct SearchView: View {
             ScrollView {
                 if mode == .grid {
                     LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(results) { item in
-                            searchGridItem(for: item)
+                        ForEach(results) { result in
+                            searchGridItem(for: result)
                         }
                     }
                     .padding(20)
                 } else {
                     LazyVStack(spacing: 1) {
-                        ForEach(results) { item in
-                            searchListItem(for: item)
+                        ForEach(results) { result in
+                            searchListItem(for: result)
                         }
                     }
                 }
@@ -186,39 +191,39 @@ struct SearchView: View {
         }
     }
 
-    private func searchGridItem(for item: ScreenshotItem) -> some View {
-        ScreenshotCard(item: item, isSelected: false)
+    private func searchGridItem(for result: ScreenshotSearchResult) -> some View {
+        ScreenshotCard(item: result.item, isSelected: false)
             .contentShape(Rectangle())
             .contextMenu {
-                searchContextMenu(for: item)
+                searchContextMenu(for: result)
             }
             .onTapGesture {
-                ScreenshotPreviewWindowPresenter.present(item: item, store: store)
+                ScreenshotPreviewWindowPresenter.present(item: result.item, store: store)
             }
-            .draggable(item.url)
+            .draggable(result.item.url)
     }
 
-    private func searchListItem(for item: ScreenshotItem) -> some View {
-        SearchResultRow(item: item, query: query)
+    private func searchListItem(for result: ScreenshotSearchResult) -> some View {
+        SearchResultRow(item: result.item, extractedText: result.extractedText, query: query)
             .contentShape(Rectangle())
             .contextMenu {
-                searchContextMenu(for: item)
+                searchContextMenu(for: result)
             }
             .onTapGesture {
-                ScreenshotPreviewWindowPresenter.present(item: item, store: store)
+                ScreenshotPreviewWindowPresenter.present(item: result.item, store: store)
             }
-            .draggable(item.url)
+            .draggable(result.item.url)
     }
 
     @ViewBuilder
-    private func searchContextMenu(for item: ScreenshotItem) -> some View {
+    private func searchContextMenu(for result: ScreenshotSearchResult) -> some View {
         Button("Copy to Clipboard") {
-            store.copyToClipboard(item)
+            store.copyToClipboard(result.item)
         }
         Button("Reveal in Finder") {
-            store.revealInFinder(item)
+            store.revealInFinder(result.item)
         }
-        if let text = item.extractedText, !text.isEmpty {
+        if let text = result.extractedText, !text.isEmpty {
             Button("Copy Extracted Text") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
@@ -231,12 +236,13 @@ struct SearchView: View {
 
 struct SearchResultRow: View {
     let item: ScreenshotItem
+    let extractedText: String?
     let query: String
     @State private var isHovering = false
 
     /// Find a snippet of extracted text around the first match.
     private var matchSnippet: String? {
-        guard let text = item.extractedText else { return nil }
+        guard let text = extractedText else { return nil }
         let lowered = text.lowercased()
         let queryLowered = query.lowercased().trimmingCharacters(in: .whitespaces)
         guard !queryLowered.isEmpty,

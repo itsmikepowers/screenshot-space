@@ -14,6 +14,7 @@ A fast macOS screenshot utility that lives in your menu bar. Capture, organize, 
 - **Hold Option** → Drag to select a region
 - **Region recapture** → Define a region once, re-capture it instantly with a hotkey
 - **OCR search** → Find text inside your screenshots using on-device Vision
+- **Low background overhead** → Gallery, thumbnails, and OCR unload when the window closes
 - **Menu bar access** → Recent screenshots at your fingertips
 - **Privacy first** → No network requests, no analytics, everything stays local
 

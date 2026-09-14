@@ -26,6 +26,19 @@ final class OCRDatabaseTests: XCTestCase {
             OCRDatabase.shared.search("unique receipt", in: directory),
             [first.standardizedFileURL.resolvingSymlinksInPath().path]
         )
+        XCTAssertEqual(
+            OCRDatabase.shared.searchMatches("unique receipt", in: directory).first?.extractedText,
+            metadata.extractedText
+        )
+        XCTAssertEqual(
+            OCRDatabase.shared.metadataSummaries(in: directory)[first.standardizedFileURL.resolvingSymlinksInPath().path],
+            metadata.wordCount
+        )
+        XCTAssertTrue(
+            OCRDatabase.shared.indexedPaths(in: directory).contains(
+                first.standardizedFileURL.resolvingSymlinksInPath().path
+            )
+        )
 
         OCRDatabase.shared.moveMetadata(from: first, to: second)
         XCTAssertNil(OCRDatabase.shared.metadata(for: first))

@@ -10,8 +10,8 @@ final class ThumbnailCache {
     private let cache = NSCache<NSString, NSImage>()
 
     private init() {
-        cache.countLimit = 240
-        cache.totalCostLimit = 96 * 1_024 * 1_024
+        cache.countLimit = 80
+        cache.totalCostLimit = 24 * 1_024 * 1_024
     }
 
     func cachedImage(for url: URL, maxPixelSize: Int) -> NSImage? {
@@ -22,6 +22,12 @@ final class ThumbnailCache {
         let key = cacheKey(for: url, maxPixelSize: maxPixelSize)
         if let cached = cache.object(forKey: key) { return cached }
 
+        guard let decoded = decodeImage(for: url, maxPixelSize: maxPixelSize) else { return nil }
+        store(decoded.image, cost: decoded.cost, for: url, maxPixelSize: maxPixelSize)
+        return decoded.image
+    }
+
+    func decodeImage(for url: URL, maxPixelSize: Int) -> (image: NSImage, cost: Int)? {
         let options: [CFString: Any] = [
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -34,8 +40,11 @@ final class ThumbnailCache {
             return nil
         }
         let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-        cache.setObject(image, forKey: key, cost: cgImage.bytesPerRow * cgImage.height)
-        return image
+        return (image, cgImage.bytesPerRow * cgImage.height)
+    }
+
+    func store(_ image: NSImage, cost: Int, for url: URL, maxPixelSize: Int) {
+        cache.setObject(image, forKey: cacheKey(for: url, maxPixelSize: maxPixelSize), cost: cost)
     }
 
     func remove(_ url: URL) {
@@ -59,6 +68,7 @@ struct ThumbnailImage: View {
 
     @State private var image: NSImage?
     @State private var failed = false
+    @State private var loadTask: Task<Void, Never>?
 
     var body: some View {
         Group {
@@ -83,15 +93,30 @@ struct ThumbnailImage: View {
                 image = cached
                 return
             }
-            DispatchQueue.global(qos: .utility).async {
-                let loaded = ThumbnailCache.shared.image(for: url, maxPixelSize: maxPixelSize)
-                DispatchQueue.main.async {
-                    image = loaded
-                    failed = loaded == nil
+            loadTask?.cancel()
+            loadTask = Task.detached(priority: .utility) {
+                guard !Task.isCancelled else { return }
+                let decoded = ThumbnailCache.shared.decodeImage(for: url, maxPixelSize: maxPixelSize)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard !Task.isCancelled else { return }
+                    if let decoded {
+                        ThumbnailCache.shared.store(
+                            decoded.image,
+                            cost: decoded.cost,
+                            for: url,
+                            maxPixelSize: maxPixelSize
+                        )
+                        image = decoded.image
+                    } else {
+                        failed = true
+                    }
                 }
             }
         }
         .onDisappear {
+            loadTask?.cancel()
+            loadTask = nil
             image = nil
         }
     }

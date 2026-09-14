@@ -14,6 +14,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var eventMonitor: EventMonitor?
     private var mainWindow: NSWindow?
     private weak var titlebarLabel: NSTextField?
+    private var isMainContentLoaded = false
     private var cancellables = Set<AnyCancellable>()
     private var retryMonitoringWorkItem: DispatchWorkItem?
     private var monitoringRetryCount = 0
@@ -63,6 +64,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     func applicationWillTerminate(_ notification: Notification) {
         Self.logger.info("App terminating")
+        ScreenshotStore.shared.setInterfaceActive(false)
         if let monitor = globalQuitKeyMonitor {
             NSEvent.removeMonitor(monitor)
             globalQuitKeyMonitor = nil
@@ -104,9 +106,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Main Window
 
     private func setupMainWindow() {
-        let view = MainWindowView()
-            .environmentObject(appState)
-
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 850, height: 560),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -128,15 +127,30 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Hide the toolbar completely - this removes the sidebar toggle button
         window.toolbar?.isVisible = false
         
-        window.contentView = NSHostingView(rootView: view)
+        window.delegate = self
         window.center()
         window.isRestorable = false
         window.isReleasedWhenClosed = false
         window.setFrameAutosaveName("MainWindow")
         installSplitTitle(in: window)
-        window.makeKeyAndOrderFront(nil)
-
         mainWindow = window
+        installMainContent(in: window)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func installMainContent(in window: NSWindow) {
+        guard !isMainContentLoaded else { return }
+        let view = MainWindowView().environmentObject(appState)
+        window.contentView = NSHostingView(rootView: view)
+        isMainContentLoaded = true
+        ScreenshotStore.shared.setInterfaceActive(true)
+    }
+
+    private func unloadMainContent() {
+        ScreenshotStore.shared.setInterfaceActive(false)
+        ThumbnailCache.shared.removeAll()
+        mainWindow?.contentView = NSView()
+        isMainContentLoaded = false
     }
 
     /// Keep the native traffic-light controls over the sidebar while placing
@@ -174,7 +188,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showMainWindow() {
-        mainWindow?.makeKeyAndOrderFront(nil)
+        guard let mainWindow else { return }
+        installMainContent(in: mainWindow)
+        mainWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -685,5 +701,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         refreshRecentScreenshots(in: menu)
+    }
+}
+
+extension AppDelegate: NSWindowDelegate {
+    func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === mainWindow else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.unloadMainContent()
+        }
     }
 }

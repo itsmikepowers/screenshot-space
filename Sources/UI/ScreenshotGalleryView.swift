@@ -113,6 +113,7 @@ struct ScreenshotGalleryView: View {
                     LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(store.screenshots) { item in
                             gridItem(for: item)
+                                .onAppear { store.loadMoreIfNeeded(currentItem: item) }
                         }
                     }
                     .padding(20)
@@ -120,6 +121,7 @@ struct ScreenshotGalleryView: View {
                     LazyVStack(spacing: 1) {
                         ForEach(store.screenshots) { item in
                             listRow(for: item)
+                                .onAppear { store.loadMoreIfNeeded(currentItem: item) }
                         }
                     }
                 }
@@ -184,11 +186,11 @@ struct ScreenshotGalleryView: View {
     private var toolbar: some View {
         HStack(spacing: 12) {
             if selection.isEmpty {
-                Text("\(store.screenshots.count) screenshot\(store.screenshots.count == 1 ? "" : "s")")
+                Text("\(store.totalScreenshotCount) screenshot\(store.totalScreenshotCount == 1 ? "" : "s")")
                     .font(.headline)
                     .foregroundColor(.secondary)
             } else {
-                Text("\(selection.count) of \(store.screenshots.count) selected")
+                Text("\(selection.count) of \(store.totalScreenshotCount) selected")
                     .font(.headline)
                     .foregroundColor(.accentColor)
             }
@@ -354,7 +356,7 @@ struct ScreenshotGalleryView: View {
     }
 
     private func selectAll() {
-        selection = Set(store.screenshots.map { $0.url })
+        selection = store.allScreenshotURLs
     }
 
     private func clearSelection() {

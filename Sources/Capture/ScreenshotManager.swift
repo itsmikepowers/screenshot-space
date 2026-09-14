@@ -230,14 +230,14 @@ enum ScreenshotManager {
                 pb.clearContents()
                 pb.setData(pngData, forType: .png)
                 
-                // Add to gallery
+                // The lightweight capture path never creates the gallery or OCR
+                // engine. An open interface observes this notification instead.
                 DispatchQueue.main.async {
-                    ScreenshotStore.shared.addNewScreenshot(url: fileURL)
-                }
-                
-                // OCR processing
-                DispatchQueue.global(qos: .utility).async {
-                    OCRProcessor.process(url: fileURL)
+                    NotificationCenter.default.post(
+                        name: .screenshotFileCreated,
+                        object: nil,
+                        userInfo: ["url": fileURL]
+                    )
                 }
             } catch {
                 logger.error("Failed region capture: \(error.localizedDescription)")
@@ -344,12 +344,11 @@ enum ScreenshotManager {
             try data.write(to: fileURL, options: .atomic)
             logger.info("Screenshot saved: \(fileURL.lastPathComponent)")
             
-            // Instantly add to gallery
-            ScreenshotStore.shared.addNewScreenshot(url: fileURL)
-            
-            DispatchQueue.global(qos: .utility).async {
-                OCRProcessor.process(url: fileURL)
-            }
+            NotificationCenter.default.post(
+                name: .screenshotFileCreated,
+                object: nil,
+                userInfo: ["url": fileURL]
+            )
         } catch {
             logger.error("Failed to save screenshot: \(error.localizedDescription)")
         }

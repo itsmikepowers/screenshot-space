@@ -30,14 +30,13 @@ enum OCRProcessor {
         let processedAt: String
     }
 
-    // MARK: - Public API
-
-    /// Process a screenshot on a background queue (for new screenshots).
-    static func process(url: URL) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            processSync(url: url)
-        }
+    struct SearchMatch {
+        let path: String
+        let extractedText: String
+        let wordCount: Int
     }
+
+    // MARK: - Public API
 
     /// Process a screenshot synchronously on the current thread (for serial backfill).
     static func processSync(url: URL) {
@@ -91,12 +90,20 @@ enum OCRProcessor {
         OCRDatabase.shared.metadata(for: imageURL)
     }
 
-    static func loadAllMetadata(in directory: URL) -> [String: ScreenshotMetadata] {
-        OCRDatabase.shared.allMetadata(in: directory)
-    }
-
     static func search(_ query: String, in directory: URL) -> [String] {
         OCRDatabase.shared.search(query, in: directory)
+    }
+
+    static func searchMatches(_ query: String, in directory: URL) -> [SearchMatch] {
+        OCRDatabase.shared.searchMatches(query, in: directory)
+    }
+
+    static func metadataSummaries(in directory: URL) -> [String: Int] {
+        OCRDatabase.shared.metadataSummaries(in: directory)
+    }
+
+    static func indexedPaths(in directory: URL) -> Set<String> {
+        OCRDatabase.shared.indexedPaths(in: directory)
     }
 
     static func migrateLegacySidecars(in directory: URL) {
