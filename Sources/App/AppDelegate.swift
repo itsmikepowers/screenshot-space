@@ -115,7 +115,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = "Screenshot Space"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
+        // Only the titlebar should move the window. Enabling background dragging
+        // steals file-drag gestures from screenshot cards in the gallery.
+        window.isMovableByWindowBackground = false
         window.toolbarStyle = .unified
         
         // Create an empty toolbar to prevent the sidebar toggle from appearing
