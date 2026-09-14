@@ -36,7 +36,7 @@ class EventMonitor {
 
     // MARK: - Configuration
     
-    var fullScreenConfig = HotkeyConfig(isEnabled: true, modifiers: [.maskControl, .maskAlternate], keyCode: 0x14, isTapAndHold: false, holdThreshold: 0.35, action: nil)
+    var fullScreenConfig = HotkeyConfig(isEnabled: true, modifiers: [.maskAlternate], keyCode: nil, isTapAndHold: false, holdThreshold: 0.25, action: nil)
     var dragConfig = HotkeyConfig(isEnabled: true, modifiers: [.maskControl, .maskAlternate], keyCode: 0x15, isTapAndHold: false, holdThreshold: 0.35, action: nil)
     var regionConfig = HotkeyConfig(isEnabled: false, modifiers: [.maskControl, .maskAlternate], keyCode: 0x0F, isTapAndHold: false, holdThreshold: 0.35, action: nil)
     
@@ -264,7 +264,9 @@ class EventMonitor {
         return currentRelevant == configRelevant && !configRelevant.isEmpty
     }
 
-    fileprivate func handleEvent(type: CGEventType, event: CGEvent) {
+    /// Internal so the tap/hold state machine can be exercised without a
+    /// privileged global event tap in unit tests.
+    func handleEvent(type: CGEventType, event: CGEvent) {
         // Re-enable the tap if macOS disabled it due to timeout or user action
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             Self.logger.warning("Event tap was disabled by system (type: \(type.rawValue)), re-enabling...")

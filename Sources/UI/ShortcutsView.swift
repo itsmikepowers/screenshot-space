@@ -8,7 +8,7 @@ struct ShortcutsView: View {
             // Full Screen Screenshot
             ScreenshotModeSection(
                 title: "Full Screen Screenshot",
-                description: "Captures your entire screen instantly.",
+                description: "Tap Option to capture your entire screen instantly.",
                 config: $appState.fullScreenMode,
                 showFnKey: true
             )
@@ -16,7 +16,7 @@ struct ShortcutsView: View {
             // Drag Screenshot
             ScreenshotModeSection(
                 title: "Drag Screenshot",
-                description: "Press the hotkey, then drag to select an area to capture.",
+                description: "Hold Option, then drag to select an area to capture.",
                 config: $appState.dragMode,
                 showFnKey: true
             )

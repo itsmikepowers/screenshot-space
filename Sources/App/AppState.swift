@@ -66,10 +66,10 @@ struct ScreenshotModeConfig: Equatable {
     
     static let defaultFullScreen = ScreenshotModeConfig(
         isEnabled: true,
-        modifiers: CGEventFlags([.maskControl, .maskAlternate]).rawValue,
-        keyCode: 0x14,
+        modifiers: CGEventFlags.maskAlternate.rawValue,
+        keyCode: nil,
         triggerType: .tap,
-        holdThreshold: 0.35
+        holdThreshold: 0.25
     )
     
     static let defaultDrag = ScreenshotModeConfig(
@@ -368,13 +368,21 @@ class AppState: ObservableObject {
             defaultConfig: .defaultDrag
         ))
 
-        // Preserve deliberate modifier-only capture gestures. Only the old
-        // full-screen tap is migrated because a quick Option press is too easy
-        // to trigger accidentally; holding Option for area selection remains.
-        let optionOnly = CGEventFlags.maskAlternate.rawValue
-        if fullScreenConfig.keyCode == nil && fullScreenConfig.modifiers == optionOnly && fullScreenConfig.triggerType == .tap {
-            fullScreenConfig.modifiers = ScreenshotModeConfig.defaultFullScreen.modifiers
-            fullScreenConfig.keyCode = ScreenshotModeConfig.defaultFullScreen.keyCode
+        // Restore the unified Option gesture once for installations that were
+        // moved to the temporary Control-Option-3 full-screen default. Custom
+        // shortcuts are left alone.
+        let unifiedOptionMigrationKey = "unifiedOptionGestureMigrationVersion"
+        if defaults.integer(forKey: unifiedOptionMigrationKey) < 1 {
+            let previousDefaultModifiers = CGEventFlags([.maskControl, .maskAlternate]).rawValue
+            let usesPreviousFullScreenDefault =
+                fullScreenConfig.isEnabled
+                && fullScreenConfig.modifiers == previousDefaultModifiers
+                && fullScreenConfig.keyCode == 0x14
+                && fullScreenConfig.triggerType == .tap
+            if usesPreviousFullScreenDefault {
+                fullScreenConfig = .defaultFullScreen
+            }
+            defaults.set(1, forKey: unifiedOptionMigrationKey)
         }
         self.fullScreenMode = fullScreenConfig
         self.dragMode = dragConfig

@@ -15,7 +15,7 @@ struct OnboardingView: View {
             Text("Screenshot Space")
                 .font(.title.bold())
 
-            Text("Capture without interrupting your work.\nUse Control–Option–3 for full screen or hold Option for a selection.\nEverything goes straight to your clipboard.")
+            Text("Capture without interrupting your work.\nTap Option for full screen or hold Option for a selection.\nEverything goes straight to your clipboard.")
                 .multilineTextAlignment(.center)
                 .foregroundColor(.secondary)
                 .lineSpacing(3)

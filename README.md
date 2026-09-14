@@ -10,7 +10,7 @@ A fast macOS screenshot utility that lives in your menu bar. Capture, organize, 
 
 ## Features
 
-- **Control–Option–3** → Full-screen screenshot to clipboard
+- **Tap Option** → Full-screen screenshot to clipboard
 - **Hold Option** → Drag to select a region
 - **Region recapture** → Define a region once, re-capture it instantly with a hotkey
 - **OCR search** → Find text inside your screenshots using on-device Vision
@@ -43,7 +43,7 @@ cd screenshot-space
 
 | Action | Result |
 |--------|--------|
-| `⌃⌥3` | Capture entire screen |
+| Tap `⌥ Option` | Capture entire screen |
 | Hold `⌥ Option` | Drag to select area |
 | `⌃⌥R` | Re-capture defined region |
 | `⌘A` | Select all screenshots |
@@ -57,7 +57,7 @@ cd screenshot-space
 
 | Setting | Description |
 |---------|-------------|
-| Hotkey | Hold Option for area selection, with configurable alternatives |
+| Hotkey | Tap Option for full screen or hold it for area selection |
 | Recapture Hotkey | Shortcut for saved-region capture |
 | Library Health | OCR status, repair, cleanup, and duplicate removal |
 | Screenshot Directory | Where screenshots are saved |
