@@ -43,7 +43,7 @@ export function Hero() {
           <div className="flex flex-wrap justify-center gap-x-4 gap-y-2 text-sm text-gray-400">
             <span className="whitespace-nowrap">Version {config.appVersion}</span>
             <span className="hidden sm:block w-1 h-1 rounded-full bg-gray-300 self-center" />
-            <span className="whitespace-nowrap">macOS 13+</span>
+            <span className="whitespace-nowrap">macOS 13+ · Apple silicon</span>
             <span className="hidden sm:block w-1 h-1 rounded-full bg-gray-300 self-center" />
             <a href={config.githubUrl} target="_blank" rel="noopener noreferrer" className="whitespace-nowrap hover:text-gray-600 transition-colors">
               View source →

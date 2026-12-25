@@ -16,7 +16,7 @@ A fast macOS screenshot utility that lives in your menu bar. Capture, organize, 
 - **OCR search** → Find text inside your screenshots using on-device Vision
 - **Low background overhead** → Gallery, thumbnails, and OCR unload when the window closes
 - **Menu bar access** → Recent screenshots at your fingertips
-- **Privacy first** → No network requests, no analytics, everything stays local
+- **Privacy first** → No analytics, screenshots never leave your Mac. The app goes online only when you check for updates
 
 ---
 
@@ -79,4 +79,4 @@ tccutil reset Accessibility com.screenshotspace.app
 
 ## License
 
-MIT © [Mike Powers](https://github.com/itsmikepowers)
+[MIT](LICENSE)

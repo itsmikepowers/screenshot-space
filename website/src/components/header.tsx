@@ -23,7 +23,7 @@ export function Header() {
         className="flex min-w-0 max-w-[calc(100%-3rem)] items-center gap-2 sm:max-w-none"
       >
         <Image
-          src="/icon.png"
+          src="/icon-256.png"
           alt=""
           width={32}
           height={32}

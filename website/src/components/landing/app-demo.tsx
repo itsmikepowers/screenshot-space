@@ -215,7 +215,7 @@ function ShortcutsTab() {
             </div>
             <div className="flex items-center justify-between">
               <span className="text-gray-700">Hold Threshold</span>
-              <span className="text-sm text-gray-500">0.25s</span>
+              <span className="text-sm text-gray-500">0.35s</span>
             </div>
           </div>
         </div>

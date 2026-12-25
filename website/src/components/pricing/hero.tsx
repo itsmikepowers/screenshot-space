@@ -14,11 +14,11 @@ export function PricingHero() {
         </h1>
         
         <p className="text-2xl text-gray-500 mb-4">
-          Come on. It's free.
+          Come on. It&apos;s free.
         </p>
         
         <p className="text-lg text-gray-400 max-w-md mx-auto mb-12">
-          No trials. No "pro" tier. No credit card. No catch.
+          No trials. No &quot;pro&quot; tier. No credit card. No catch.
           Just download it and use it forever.
         </p>
 

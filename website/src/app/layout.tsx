@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Roboto_Mono } from "next/font/google";
+import { PageViews } from "@/components/page-views";
+import { config } from "@/lib/config";
 import "./globals.css";
 
 const robotoMono = Roboto_Mono({
@@ -8,9 +10,10 @@ const robotoMono = Roboto_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "screenshot.space — Screenshot tool that just works",
-  description:
-    "Capture, annotate, and share screenshots instantly. Open source, free, no account required. Download ScreenshotSpace for macOS.",
+  // titles, descriptions and canonical addresses are set by each page, from src/lib/pages.ts
+  metadataBase: new URL(config.siteUrl),
+  applicationName: "Screenshot Space",
+  icons: { apple: "/apple-touch-icon.png" },
 };
 
 export default function RootLayout({
@@ -23,7 +26,11 @@ export default function RootLayout({
       lang="en"
       className={`${robotoMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        {children}
+        <PageViews />
+        <script type="module" async src="/analytics.js" />
+      </body>
     </html>
   );
 }

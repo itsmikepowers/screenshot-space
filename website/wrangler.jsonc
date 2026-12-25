@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "screenshot-space",
+  "main": "worker/index.js",
+  "account_id": "085653afb162299174394666bd49ccb8",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // the Worker sends www and http to https://screenshot.space
+  "routes": [
+    { "pattern": "screenshot.space", "custom_domain": true },
+    { "pattern": "www.screenshot.space", "custom_domain": true }
+  ],
+  "assets": {
+    "directory": "./out",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "observability": { "enabled": false }
+}

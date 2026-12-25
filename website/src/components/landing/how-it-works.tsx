@@ -1,7 +1,7 @@
 export function HowItWorks() {
   const shortcuts = [
     { key: "⌥ Option", action: "tap", title: "Full Screen", desc: "Capture your entire screen instantly" },
-    { key: "⌥ Option", action: "hold", title: "Drag Selection", desc: "Hold ~0.25s then drag to select any area" },
+    { key: "⌥ Option", action: "hold", title: "Drag Selection", desc: "Hold ~0.35s then drag to select any area" },
     { key: "🌐 Fn", action: "tap", title: "Region Recapture", desc: "Re-capture a previously defined region" },
   ];
 
@@ -13,7 +13,7 @@ export function HowItWorks() {
             How it works
           </h2>
           <p className="text-xl text-gray-500">
-            Three shortcuts. That's all you need.
+            Three shortcuts. That&apos;s all you need.
           </p>
         </div>
 

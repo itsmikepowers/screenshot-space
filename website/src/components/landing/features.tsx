@@ -100,7 +100,7 @@ export function Features() {
               <div>
                 <h3 className="text-xl font-semibold text-gray-900 mb-2">One Shortcut</h3>
                 <p className="text-gray-500 leading-relaxed">
-                  Tap Option for full screen, hold to drag select. That's it.
+                  Tap Option for full screen, hold to drag select. That&apos;s it.
                 </p>
                 <div className="mt-4 flex items-center gap-3">
                   <kbd className="px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-sm font-medium shadow-sm">⌥</kbd>

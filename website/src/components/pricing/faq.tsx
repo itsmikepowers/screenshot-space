@@ -26,7 +26,7 @@ export function FAQ() {
     },
     {
       question: "What macOS versions are supported?",
-      answer: "macOS 13 (Ventura) and later.",
+      answer: "macOS 13 (Ventura) and later, on a Mac with Apple silicon. It does not run on Intel Macs.",
     },
   ];
 
