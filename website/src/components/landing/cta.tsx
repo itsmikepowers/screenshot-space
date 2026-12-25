@@ -11,7 +11,7 @@ export function CTA() {
     <section className="px-6 py-32 bg-white">
       <div className="max-w-3xl mx-auto text-center">
         <Image
-          src="/icon.png"
+          src="/icon-256.png"
           alt="Screenshot Space"
           width={80}
           height={80}
@@ -36,10 +36,10 @@ export function CTA() {
           Download for Mac
         </a>
         
-        <div className="flex items-center justify-center gap-6 mt-6 text-sm text-gray-400">
+        <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 mt-6 text-sm text-gray-400">
           <span>Version {config.appVersion}</span>
           <span className="w-1 h-1 rounded-full bg-gray-300" />
-          <span>macOS 13+</span>
+          <span>macOS 13+ · Apple silicon</span>
           <span className="w-1 h-1 rounded-full bg-gray-300" />
           <a href={config.githubUrl} target="_blank" rel="noopener noreferrer" className="hover:text-gray-600 transition-colors">
             GitHub →

@@ -1,0 +1,16 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: frame-ancestors 'self'
+
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/posthog-1.467.8.js
+  Cache-Control: public, max-age=31536000, immutable
+
+/demo
+  X-Robots-Tag: noindex
+
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
